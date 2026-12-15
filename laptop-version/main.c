@@ -15,19 +15,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+
 
 // The look. Each cell is lit in 1 of PHASES consecutive frames.
 #define CELL 23
 #define PHASES 2
-#define LIT 1.0f     // white
-#define DARK 0.0f    // black
-#define FUSED 0.73f  // what the two average to: 0.5 in linear light, gamma 2.2
-
-// LCDs flip each pixel's drive polarity every refresh. With an even PHASES, a
-// cell would always be lit on the same polarity, and the DC bias leaves a ghost
-// of the pattern on the panel. One extra flat frame this often cancels it.
-#define GHOST_FIX_SECONDS 2.0
+#define LIT 1.0     // white
+#define DARK 0.0    // black
 
 #define STR2(x) #x
 #define STR(x) STR2(x)
@@ -42,7 +36,6 @@ static const char *VERT =
 static const char *FRAG =
     "#version 330 core\n"
     "uniform int uStep;\n"
-    "uniform float uLit, uDark;\n"
     "out vec4 color;\n"
     "uint hash(uvec2 v) {\n"  // pcg2d
     "    v = v * 1664525u + 1013904223u;\n"
@@ -56,7 +49,7 @@ static const char *FRAG =
     "}\n"
     "void main() {\n"
     "    uint slot = hash(uvec2(gl_FragCoord.xy) / " STR(CELL) "u) % " STR(PHASES) "u;\n"
-    "    color = vec4(vec3(slot == uint(uStep) ? uLit : uDark), 1.0);\n"
+    "    color = vec4(vec3(slot == uint(uStep) ? " STR(LIT) " : " STR(DARK) "), 1.0);\n"
     "}\n";
 
 static void die(const char *what) {
@@ -87,12 +80,6 @@ static GLuint build_program(void) {
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
     if (!ok) die("shader link failed");
     return p;
-}
-
-static double now(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return t.tv_sec + t.tv_nsec / 1e9;
 }
 
 // Swap exactly once per refresh, through whichever extension the driver has.
@@ -174,12 +161,9 @@ int main(void) {
     glBindVertexArray(vao);
     glUseProgram(prog);
     const GLint uStep = glGetUniformLocation(prog, "uStep");
-    const GLint uLit = glGetUniformLocation(prog, "uLit");
-    const GLint uDark = glGetUniformLocation(prog, "uDark");
 
     // Steps are counted in displayed frames, not clock time, so none is skipped.
     unsigned step = 0;
-    double last_fix = now();
     for (int running = 1; running;) {
         while (XPending(d)) {
             XEvent e;
@@ -188,13 +172,8 @@ int main(void) {
             else if (e.type == ClientMessage && (Atom)e.xclient.data.l[0] == close_msg) running = 0;
             else if (e.type == ConfigureNotify) glViewport(0, 0, e.xconfigure.width, e.xconfigure.height);
         }
-        const double t = now();
-        const int fix = PHASES % 2 == 0 && t - last_fix >= GHOST_FIX_SECONDS;
-        if (fix) last_fix = t;
-        else step = (step + 1) % PHASES;
+        step = (step + 1) % PHASES;
         glUniform1i(uStep, (int)step);
-        glUniform1f(uLit, fix ? FUSED : LIT);
-        glUniform1f(uDark, fix ? FUSED : DARK);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glXSwapBuffers(d, w);
     }

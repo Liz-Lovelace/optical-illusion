@@ -34,5 +34,8 @@ was really at 60. Switching the screen off and on fixed that:
 
     xset dpms force off; sleep 2; xset dpms force on
 
-Every 2 seconds it shows one flat frame, which stops the pattern leaving a
-temporary ghost on LCDs. That can be visible as a faint tick.
+## Ghosts
+
+LCDs flip each pixel's drive polarity every refresh, so in a 2-frame loop a cell is
+always lit on the same polarity. After a few minutes that can leave a ghost of the
+pattern on the screen. It fades by itself; keep sessions short and let it fade.
