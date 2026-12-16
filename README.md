@@ -20,7 +20,9 @@ On the server, with `docker-compose.yml` in a folder of its own:
 
     docker compose pull && docker compose up -d
 
-It listens on 127.0.0.1:8090; point the reverse proxy for the subdomain at that.
+It listens on 127.0.0.1:8090; point the reverse proxy for the subdomain at that. The
+proxy has to pass the original `Host` header on (Caddy does by default), because nginx
+uses it to fill in the full URLs that link previews need.
 
 ## History
 

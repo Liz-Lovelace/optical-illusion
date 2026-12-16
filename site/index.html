@@ -4,6 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Optical illusion</title>
+<meta name="description" content="An optical illusion by Liz Lovelace. Photosensitivity warning: contains intense flashing images.">
+<meta name="author" content="Liz Lovelace">
+<meta name="theme-color" content="#ffffff">
+<!-- nginx replaces __ORIGIN__ with the address the page is served from; previews need full URLs. -->
+<link rel="canonical" href="__ORIGIN__/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="__ORIGIN__/">
+<meta property="og:title" content="Optical illusion">
+<meta property="og:description" content="Photosensitivity warning: contains intense flashing images.">
+<meta property="og:image" content="__ORIGIN__/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A grinning cat in jagged black and white, above a yellow photosensitivity warning">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 90'%3E%3Cpath d='M50 6 94 84H6Z' fill='%23ffd500' stroke='%23000' stroke-width='9' stroke-linejoin='round'/%3E%3Cpath d='M50 34v24M50 70v1' stroke='%23000' stroke-width='10' stroke-linecap='round'/%3E%3C/svg%3E">
 <!--
   Two frames that are exact opposites, swapped on every screen refresh. A still eye
@@ -12,7 +27,7 @@
 -->
 <style>
   * { box-sizing: border-box; }
-  html { background: #fff; color: #000; font: 18px/1.45 system-ui, sans-serif; }
+  html { color-scheme: only light; background: #fff; color: #000; -webkit-text-size-adjust: 100%; font: 18px/1.45 system-ui, sans-serif; }
   body { margin: 0; }
   main { max-width: 44rem; margin: auto; padding: 1.25rem 1.25rem 2rem; text-align: center; }
   h1 { font-size: 1.3rem; margin: 0 0 1rem; }
@@ -43,9 +58,11 @@
   button:disabled { opacity: .35; cursor: default; }
   a { color: inherit; text-underline-offset: .2em; }
 
-  /* While running: plain grey until the picture is ready, then the canvas. */
-  #stage { display: none; position: fixed; inset: 0; width: 100%; height: 100%; cursor: none; visibility: hidden; }
-  .running { background: #bababa; overflow: hidden; }
+  #stage { display: none; position: fixed; inset: 0; width: 100%; height: 100%; cursor: none; visibility: hidden;
+           -webkit-tap-highlight-color: transparent; }
+  #loading { display: none; position: fixed; inset: 0; place-items: center; font-size: 1.4rem; font-weight: 700; }
+  .running { overflow: hidden; }
+  .running #loading { display: grid; }
   .running main { display: none; }
   .running #stage { display: block; }
   .running #stage.ready { visibility: visible; }
@@ -80,9 +97,11 @@
   <p>Somewhere in between is normal too.</p>
 
   <button id="start">Start</button>
-  <p id="fps">Measuring your FPS…</p>
+  <noscript><p>This needs JavaScript.</p></noscript>
+  <p id="fps"></p>
   <p style="margin-top: 1.5rem">Made by <a href="https://liz-lovelace.com">Liz Lovelace</a></p>
 </main>
+<div id="loading" role="status">Loading…</div>
 <canvas id="stage"></canvas>
 
 <script>
@@ -309,12 +328,12 @@ void main() {
 const FRAG = `#version 300 es
 precision highp float;
 uniform highp sampler2D uPicture;
-uniform float uSign;  // 1: the picture, -1: its inverse; closer to 0 is less contrast
+uniform float uSign;  // 1: the picture, -1: its inverse
 out vec4 color;
 void main() {
     ivec2 size = textureSize(uPicture, 0), p = ivec2(gl_FragCoord.xy);
     float m = texelFetch(uPicture, ivec2(p.x, size.y - 1 - p.y), 0).r;
-    color = vec4(vec3(pow(0.5 + (m - 0.5) * uSign, 1.0 / 2.2)), 1.0);
+    color = vec4(vec3(0.5 + (m - 0.5) * uSign), 1.0);
 }`;
 
 const $ = id => document.getElementById(id);
@@ -361,16 +380,14 @@ function run() {
     running = true;
     ready = false;
     root.classList.add("running");
-    let sign = 1, began;
-    requestAnimationFrame(function tick(t) {
+    let sign = 1, shown = false;
+    requestAnimationFrame(function tick() {
         if (!running) return;
         if (ready) {
-            began ??= t;
-            // One step per screen refresh. The contrast eases in over a second.
-            sign = -sign;
-            gl.uniform1f(uSign, sign * Math.min(1, (t - began) / 1000));
+            sign = -sign;  // one step per screen refresh
+            gl.uniform1f(uSign, sign);
             gl.drawArrays(gl.TRIANGLES, 0, 3);
-            stage.classList.add("ready");
+            if (!shown) { shown = true; stage.classList.add("ready"); }
         }
         requestAnimationFrame(tick);
     });
@@ -385,6 +402,7 @@ function stop() {
 }
 
 function measureFPS() {
+    $("fps").textContent = "Measuring your FPS…";
     const times = [];
     requestAnimationFrame(function tick(t) {
         if (running) times.length = 0;  // only count the quiet page
