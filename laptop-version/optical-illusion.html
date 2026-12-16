@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optical illusion</title>
+<!--
+  Browser port of main.c: same pattern, same settings, one step per screen refresh.
+  Self-contained; open it straight from disk. Needs WebGL 2.
+  Nothing flickers until the button is pressed, and leaving fullscreen stops it.
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #161616; color: #e8e8e8; font: 18px/1.5 system-ui, sans-serif; }
+  main { box-sizing: border-box; min-height: 100%; max-width: 34rem; margin: auto; padding: 2rem;
+         display: flex; flex-direction: column; justify-content: center; align-items: flex-start; }
+  h1 { font-size: 1.9rem; line-height: 1.2; margin: 0 0 .75rem; }
+  p { margin: 0 0 1rem; }
+  #rate { font-variant-numeric: tabular-nums; min-height: 3em; }
+  #rate.slow { color: #ffc46b; }
+  button { font: inherit; font-weight: 600; padding: .6rem 1.4rem; border: 0; border-radius: .4rem;
+           background: #e8e8e8; color: #161616; cursor: pointer; }
+  button:focus-visible { outline: 3px solid #8fb7ff; outline-offset: 3px; }
+  button:disabled { opacity: .4; cursor: default; }
+  canvas { display: none; position: fixed; inset: 0; width: 100%; height: 100%; cursor: none; }
+  .running canvas { display: block; }
+  .running main { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Warning: intense flicker</h1>
+  <p>This fills the screen with a fast, high-contrast flickering pattern. Don't start it if you, or anyone
+     who can see the screen, has photosensitive epilepsy or feels unwell from flicker.</p>
+  <p>Hold still and it looks flat grey. Move your head or the screen and it breaks up. Esc stops it.</p>
+  <p id="rate" role="status">Measuring the frame rate…</p>
+  <button id="start" disabled>Start fullscreen</button>
+</main>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+// The look, as in main.c. CELL is in physical pixels, whatever the page zoom.
+const CELL = 23, PHASES = 2;
+const WANT_HZ = 100;  // below this the flicker is slow enough to see, and riskier
+
+const VERT = `#version 300 es
+void main() {
+    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+const FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+uniform int uStep;
+out vec4 color;
+uint hash(uvec2 v) {  // pcg2d
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v ^= v >> 16u;
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v ^= v >> 16u;
+    return v.x;
+}
+void main() {
+    uint slot = hash(uvec2(gl_FragCoord.xy) / ${CELL}u) % ${PHASES}u;
+    color = vec4(vec3(slot == uint(uStep) ? 1.0 : 0.0), 1.0);
+}`;
+
+const $ = id => document.getElementById(id);
+const canvas = $("c"), button = $("start"), rate = $("rate");
+const gl = canvas.getContext("webgl2", {alpha: false, antialias: false, depth: false, stencil: false});
+
+function say(text, slow) { rate.textContent = text; rate.classList.toggle("slow", !!slow); }
+
+function buildProgram() {
+    const prog = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(prog, s);
+    }
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    return prog;
+}
+
+// Frame times -> rate, and how many frames came late.
+function stats(times) {
+    const d = times.slice(1).map((t, i) => t - times[i]);
+    const typical = d.slice().sort((a, b) => a - b)[d.length >> 1];
+    return {hz: 1000 * d.length / (times.at(-1) - times[0]), late: d.filter(x => x > 1.5 * typical).length, n: d.length};
+}
+
+function measure() {
+    const times = [];
+    requestAnimationFrame(function tick(t) {
+        if (running) return;
+        times.push(t);
+        // Skip the first frames, which are uneven while the page loads.
+        if (times.length < 150) return requestAnimationFrame(tick);
+        const hz = Math.round(stats(times.slice(30)).hz);
+        if (hz >= WANT_HZ) say(`This browser is drawing at ${hz} frames per second. Good to go.`);
+        else say(`This browser is only drawing at ${hz} frames per second, so it will flicker hard. ` +
+                 `Set the display to its highest refresh rate, or try another browser.`, true);
+    });
+}
+
+let running = false, uStep;
+
+function run() {
+    running = true;
+    document.body.classList.add("running");
+    const times = [];
+    let step = 0;
+    requestAnimationFrame(function tick(t) {
+        if (!running) {
+            document.body.classList.remove("running");
+            button.focus();
+            if (times.length > 60) {
+                const s = stats(times.slice(30));
+                say(`Last run: ${s.hz.toFixed(1)} frames per second, ${s.late} late out of ${s.n}.`, s.hz < WANT_HZ);
+            }
+            return;
+        }
+        // Counted in frames, not clock time, so no step is skipped.
+        step = (step + 1) % PHASES;
+        gl.uniform1i(uStep, step);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (times.push(t) > 20000) times.splice(0, 10000);
+        requestAnimationFrame(tick);
+    });
+}
+
+// Match the canvas to physical pixels exactly, so cells stay sharp.
+function resize(w, h) {
+    if (!w || !h || (canvas.width === w && canvas.height === h)) return;
+    canvas.width = w;
+    canvas.height = h;
+    gl.viewport(0, 0, w, h);
+}
+
+if (!gl) {
+    say("This browser has no WebGL 2, which this needs.", true);
+} else {
+    gl.useProgram(buildProgram());
+    uStep = gl.getUniformLocation(gl.getParameter(gl.CURRENT_PROGRAM), "uStep");
+    const seen = new ResizeObserver(([e]) => {
+        const px = e.devicePixelContentBoxSize?.[0];
+        if (px) resize(px.inlineSize, px.blockSize);
+        else resize(Math.round(e.contentRect.width * devicePixelRatio), Math.round(e.contentRect.height * devicePixelRatio));
+    });
+    try { seen.observe(canvas, {box: "device-pixel-content-box"}); } catch { seen.observe(canvas); }
+
+    button.disabled = false;
+    button.onclick = async () => {
+        try { await document.documentElement.requestFullscreen({navigationUI: "hide"}); }
+        catch (e) { return say("The browser refused to go fullscreen: " + e.message, true); }
+        run();
+    };
+    document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) running = false; });
+    document.addEventListener("visibilitychange", () => { if (document.hidden && document.fullscreenElement) document.exitFullscreen(); });
+    measure();
+}
+</script>
+</body>
+</html>

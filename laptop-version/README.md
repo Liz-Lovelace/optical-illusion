@@ -25,6 +25,14 @@ libGL and libX11, and OpenGL 3.3.
 To rebuild: `touch main.c && make`. On Debian/Ubuntu that needs
 `gcc make libx11-dev libgl-dev`.
 
+## Browser version
+
+`optical-illusion.html` is the same thing in one self-contained page: open it from
+disk in a browser with WebGL 2. It shows the frame rate the browser really manages
+before you start, and how the run went when you leave with Esc. It can only go as
+fast as the browser draws, and a late frame shows up as a flash, so prefer the
+binary where it runs.
+
 ## If it flickers hard
 
 It draws one step per screen refresh and never changes the display mode, so set the
