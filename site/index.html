@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optical illusion</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 90'%3E%3Cpath d='M50 6 94 84H6Z' fill='%23ffd500' stroke='%23000' stroke-width='9' stroke-linejoin='round'/%3E%3Cpath d='M50 34v24M50 70v1' stroke='%23000' stroke-width='10' stroke-linecap='round'/%3E%3C/svg%3E">
+<!--
+  Two frames that are exact opposites, swapped on every screen refresh. A still eye
+  adds them up to flat grey. Move your eye or the screen and they stop lining up.
+  Nothing flickers until Start is pressed.
+-->
+<style>
+  * { box-sizing: border-box; }
+  html { background: #fff; color: #000; font: 18px/1.45 system-ui, sans-serif; }
+  body { margin: 0; }
+  main { max-width: 44rem; margin: auto; padding: 1.25rem 1.25rem 2rem; text-align: center; }
+  h1 { font-size: 1.3rem; margin: 0 0 1rem; }
+  p { margin: 0; }
+
+  .warning { background: #ffd500; border: solid #000; border-width: 0 4px; position: relative; padding: 3.2rem 1rem; }
+  .warning::before, .warning::after {
+    content: ""; position: absolute; left: 0; right: 0; height: 1.9rem;
+    background: repeating-linear-gradient(-45deg, #000 0 1.4rem, #ffd500 1.4rem 2.8rem);
+  }
+  .warning::before { top: 0; border-block: 4px solid #000; }
+  .warning::after { bottom: 0; border-block: 4px solid #000; }
+  .warning svg { display: block; width: min(42vw, 15rem); margin: 0 auto .5rem; }
+  .warning h2 { font-size: clamp(1.6rem, 7.4vw, 3.1rem); font-weight: 900; line-height: 1.05; text-transform: uppercase; margin: 0 0 .6rem; }
+  .warning p { font-size: 1.15rem; font-weight: 600; max-width: 30rem; margin: auto; text-wrap: balance; }
+
+  .compare { display: grid; grid-template: auto 3rem auto / 1fr 1fr; gap: 0 1.25rem; max-width: 30rem; margin: 1.75rem auto .75rem; }
+  .compare figure { margin: 0; display: grid; grid-row: span 3; grid-template-rows: subgrid; justify-items: center; }
+  .compare figcaption { align-self: end; text-wrap: balance; }
+  .compare svg { height: 2.6rem; margin: .1rem 0 .3rem; }
+  .compare .shot { width: 100%; aspect-ratio: 4 / 3; border: 2px solid #000; display: block; }
+  .grey { background: #bababa; }
+
+  button { font: inherit; font-size: 1.4rem; font-weight: 700; margin: 1.25rem 0; padding: .6rem 3rem; border: 0;
+           border-radius: .4rem; background: #000; color: #fff; cursor: pointer; }
+  button:hover { background: #333; }
+  button:focus-visible, a:focus-visible { outline: 4px solid #0a58ff; outline-offset: 3px; }
+  button:disabled { opacity: .35; cursor: default; }
+  a { color: inherit; text-underline-offset: .2em; }
+
+  /* While running: plain grey until the picture is ready, then the canvas. */
+  #stage { display: none; position: fixed; inset: 0; width: 100%; height: 100%; cursor: none; visibility: hidden; }
+  .running { background: #bababa; overflow: hidden; }
+  .running main { display: none; }
+  .running #stage { display: block; }
+  .running #stage.ready { visibility: visible; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Optical illusion</h1>
+
+  <section class="warning">
+    <svg viewBox="0 0 100 90" aria-hidden="true">
+      <path d="M50 5 95 85H5Z" fill="#ffd500" stroke="#000" stroke-width="8" stroke-linejoin="round"/>
+      <path d="M44.5 31h11l-2.6 28h-5.8z" stroke="#000" stroke-width="2" stroke-linejoin="round"/>
+      <circle cx="50" cy="69.5" r="5.4"/>
+    </svg>
+    <h2>Photosensitivity warning</h2>
+    <p>Contains intense flashing images that may trigger seizures in people with photosensitive epilepsy.</p>
+  </section>
+
+  <section class="compare">
+    <figure>
+      <figcaption>It should look more like this</figcaption>
+      <svg viewBox="0 0 40 52" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M27 3C9 13 8 29 21 47M9 40l12 8 5-14"/></svg>
+      <div class="shot grey" role="img" aria-label="Plain grey"></div>
+    </figure>
+    <figure>
+      <figcaption>than like this</figcaption>
+      <svg viewBox="0 0 40 52" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3C31 13 32 29 19 47M31 40l-12 8-5-14"/></svg>
+      <canvas class="shot" id="sample" role="img" aria-label="Jagged black and white pattern"></canvas>
+    </figure>
+  </section>
+  <p>Somewhere in between is normal too.</p>
+
+  <button id="start">Start</button>
+  <p id="fps">Measuring your FPS…</p>
+  <p style="margin-top: 1.5rem">Made by <a href="https://liz-lovelace.com">Liz Lovelace</a></p>
+</main>
+<canvas id="stage"></canvas>
+
+<script>
+"use strict";
+
+// ---- settings --------------------------------------------------------------
+
+const CELLS = 52;      // size of the background detail: this many units across the shorter side
+const PERIOD = 30;     // spacing of the cat's lines: one light plus one dark, in art units
+const OUTLINE = 10;    // rings around the teeth and the name, in art units
+const GOOD_FPS = 100;  // below this, say that a faster screen works better
+
+// ---- drawing tools ---------------------------------------------------------
+//
+// The picture is a w x h byte mask: 255 is lit in the first frame, and the second frame
+// is its exact inverse. Two rules keep it looking flat:
+//  - Every pixel is fully black or fully white. An antialiased grey pixel wouldn't change
+//    between frames, and would show up as a thin outline.
+//  - Detail is fine everywhere, with black and white in balance. Large solid areas would
+//    visibly flash.
+
+function hash(x, y) {  // pcg2d
+    x = (Math.imul(x, 1664525) + 1013904223) | 0;
+    y = (Math.imul(y, 1664525) + 1013904223) | 0;
+    x = (x + Math.imul(y, 1664525)) | 0;
+    y = (y + Math.imul(x, 1664525)) | 0;
+    x ^= x >>> 16; y ^= y >>> 16;
+    x = (x + Math.imul(y, 1664525)) | 0;
+    y = (y + Math.imul(x, 1664525)) | 0;
+    return (x ^ (x >>> 16)) >>> 0;
+}
+
+function spline(p, n = 16) {  // closed Catmull-Rom curve
+    const out = [], N = p.length;
+    for (let i = 0; i < N; i++) {
+        const [a, b, c, d] = [p[(i + N - 1) % N], p[i], p[(i + 1) % N], p[(i + 2) % N]];
+        for (let j = 0; j < n; j++) {
+            const t = j / n;
+            out.push([0, 1].map(k => 0.5 * (2 * b[k] + (c[k] - a[k]) * t
+                + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3)));
+        }
+    }
+    return out;
+}
+
+const ellipse = (cx, cy, rx, ry) => Array.from({length: 60}, (_, i) =>
+    [cx + rx * Math.cos(i * Math.PI / 30), cy + ry * Math.sin(i * Math.PI / 30)]);
+
+// Squared distance from every pixel to the nearest one where on[i] === want.
+// Felzenszwalb & Huttenlocher's exact transform, columns then rows.
+function distances(on, want, w, h) {
+    const INF = 1e12, N = Math.max(w, h), g = new Float64Array(w * h);
+    const f = new Float64Array(N), z = new Float64Array(N + 1), v = new Int32Array(N);
+    for (let i = 0; i < g.length; i++) g[i] = on[i] === want ? 0 : INF;
+    const pass = (start, stride, n) => {
+        for (let q = 0; q < n; q++) f[q] = g[start + q * stride];
+        let k = 0;
+        v[0] = 0; z[0] = -INF; z[1] = INF;
+        for (let q = 1; q < n; q++) {
+            let s;
+            while ((s = (f[q] + q * q - f[v[k]] - v[k] * v[k]) / (2 * (q - v[k]))) <= z[k]) k--;
+            v[++k] = q; z[k] = s; z[k + 1] = INF;
+        }
+        k = 0;
+        for (let q = 0; q < n; q++) {
+            while (z[k + 1] < q) k++;
+            g[start + q * stride] = (q - v[k]) ** 2 + f[v[k]];
+        }
+    };
+    for (let x = 0; x < w; x++) pass(x, w, h);
+    for (let y = 0; y < h; y++) pass(y * w, 1, w);
+    return g;
+}
+
+// A patch of the picture for one drawing. k is pixels per art unit, and (x0, y0) the art
+// coordinates of its top left corner. inside() and edge() take polygons or SVG paths.
+function makePatch(x0, y0, unitsW, unitsH, k) {
+    const w = Math.ceil(unitsW * k), h = Math.ceil(unitsH * k);
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const g = c.getContext("2d", {willReadFrequently: true});
+    const inside = (...shapes) => {  // 1 in the shapes, 0 outside
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, w, h);
+        g.setTransform(k, 0, 0, k, -x0 * k, -y0 * k);
+        for (const s of shapes) {
+            const path = new Path2D(typeof s === "string" ? s : undefined);
+            if (typeof s !== "string") { s.forEach(([x, y]) => path.lineTo(x, y)); path.closePath(); }
+            g.fill(path);
+        }
+        const px = g.getImageData(0, 0, w, h).data, on = new Uint8Array(w * h);
+        for (let i = 0; i < on.length; i++) on[i] = px[4 * i + 3] > 127 ? 1 : 0;
+        return on;
+    };
+    const edge = (...shapes) => {  // distance to the shapes' edge in pixels, negative inside
+        const on = inside(...shapes), out = distances(on, 1, w, h), inn = distances(on, 0, w, h);
+        return Float32Array.from(on, (v, i) => v ? 0.5 - Math.sqrt(inn[i]) : Math.sqrt(out[i]) - 0.5);
+    };
+    return {w, h, x0, y0, k, inside, edge};
+}
+
+// ---- the background --------------------------------------------------------
+
+// Random cells, each a burst of wedges that go from needle points at its middle to full
+// width at its rim. That gives detail of every size and edges in every direction, and
+// the wedges alternate, so black and white balance within each cell.
+function splinters(w, h, size) {
+    const out = new Uint8Array(w * h), cols = Math.ceil(w / size) + 4, rows = Math.ceil(h / size) + 4;
+    const cells = [];
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+        const r = hash(i + 68, j + 68), n = 8 + 2 * (r >>> 22 & 3);
+        cells.push({
+            x: (i - 2 + (r >>> 1 & 1023) / 1023) * size, y: (j - 2 + (r >>> 11 & 1023) / 1023) * size, n,
+            // Each wedge border is moved at random, so some are thin and some thick.
+            borders: Array.from({length: n + 1}, (_, b) => b + ((hash(b % n, r & 0xffff) & 1023) / 1023 - 0.5) * 0.9),
+        });
+    }
+    for (let y = 0, at = 0; y < h; y++) for (let x = 0; x < w; x++, at++) {
+        const ci = Math.floor(x / size) + 2, cj = Math.floor(y / size) + 2;
+        let best = Infinity, c;
+        for (let j = Math.max(0, cj - 2); j <= Math.min(rows - 1, cj + 2); j++) for (let i = ci - 2; i <= Math.min(cols - 1, ci + 2); i++) {
+            const s = cells[j * cols + i], d = (x + 0.5 - s.x) ** 2 + (y + 0.5 - s.y) ** 2;
+            if (d < best) { best = d; c = s; }
+        }
+        const a = (Math.atan2(y + 0.5 - c.y, x + 0.5 - c.x) / (2 * Math.PI) + 0.5) * c.n, i = Math.min(c.n - 1, Math.floor(a));
+        const wedge = a < c.borders[i] ? i - 1 : a >= c.borders[i + 1] ? i + 1 : i;
+        out[at] = wedge & 1 ? 255 : 0;
+    }
+    return out;
+}
+
+// ---- the drawings ----------------------------------------------------------
+// Each returns its patch and a function (pixel index, x, y) -> 1, 0, or -1 for background.
+
+// Evenly spaced lines along the level sets of d, light first.
+const lines = (d, period) => ((d % period) + period) % period < period / 2 ? 1 : 0;
+
+// The Cheshire cat, in art units: x 60 to 900, y 40 to 900.
+const CAT = {left: 50, top: 30, w: 860, h: 880};
+
+function drawCat(k) {
+    const p = makePatch(CAT.left, CAT.top, CAT.w, CAT.h, k), P = PERIOD * k, R = OUTLINE * k;
+    const half = [[480, 190], [590, 176], [690, 150], [800, 40], [850, 200], [872, 350], [900, 500], [868, 660], [760, 800], [620, 880]];
+    const head = spline([...half, [480, 900], ...half.slice(1).map(([x, y]) => [960 - x, y]).reverse()]);
+    const eyeX = [320, 640], eyeY = 400, eyes = eyeX.map(x => ellipse(x, eyeY, 104, 88));
+    const slits = eyeX.map(x => Array.from({length: 82}, (_, i) => {
+        const s = i < 41 ? 1 : -1, t = 2 * (i % 41) / 40 - 1;
+        return [x - s * 24 * (1 - t * t), eyeY + s * 84 * t];
+    }));
+    const nose = [[440, 520], [520, 520], [480, 566]];
+
+    // A grin between two arcs, with interlocking fangs.
+    const arch = x => Math.max(0, 1 - ((x - 480) / 350) ** 2);
+    const up = x => 560 + 92 * arch(x), down = x => 560 + 270 * arch(x) ** 0.75;
+    const xs = Array.from({length: 101}, (_, i) => 130 + 7 * i);
+    const mouth = [...xs.map(x => [x, up(x)]), ...xs.map(x => [x, down(x)]).reverse()];
+    const fangs = [], TEETH = 9, step = (350 - 16) / TEETH, first = 130 + 16;
+    for (let i = 0; i < TEETH; i++) {
+        const m = first + (2 * i + 1) * step, a = m - step + 5, b = m + step - 5;
+        fangs.push([[a, up(a - 5) - 2], [b, up(b + 5) - 2], [m, up(m) + 0.74 * (down(m) - up(m))]]);
+    }
+    for (let i = 1; i < TEETH; i++) {
+        const m = first + 2 * i * step, a = m - step + 5, b = m + step - 5;
+        fangs.push([[a, down(a - 5) + 2], [b, down(b + 5) + 2], [m, down(m) - 0.66 * (down(m) - up(m))]]);
+    }
+
+    const inMouth = p.inside(mouth), inEyes = p.inside(...eyes);
+    const dHead = p.edge(head), dHoles = p.edge(...eyes, nose, mouth), dFang = p.edge(...fangs), dSlit = p.edge(...slits);
+    return [p, (i, x, y) => {
+        if (inEyes[i]) {
+            if (dSlit[i] < P / 2) return lines(dSlit[i] + P / 2, P);
+            // The iris is rings of alternating blocks, like a roulette wheel.
+            const dx = x / k + p.x0 - eyeX[x / k + p.x0 < 480 ? 0 : 1], dy = (y / k + p.y0 - eyeY) * 1.18;
+            return Math.floor((Math.atan2(dy, dx) / Math.PI + 1) * 12) + Math.floor(Math.hypot(dx, dy) / 21) & 1;
+        }
+        if (inMouth[i]) return dFang[i] < 0 && dFang[i] > -1.2 * R ? 1 : 0;
+        if (dHead[i] < 0) return lines(Math.abs(dHoles[i]) < -dHead[i] ? dHoles[i] : -dHead[i], P);
+        return -1;
+    }];
+}
+
+// "LIZ LOVELACE" in Lato Heavy, as outlines, so it looks the same everywhere.
+// In art units: the baseline is y = 0 and the capitals are 88 high.
+const NAME = {w: 850, h: 88, pad: 2 * OUTLINE + 2,
+    path: "M27.4 -14.8H61.4V0H9.2V-88H27.4ZM90.9 0H72.5V-88H90.9ZM170.7 -88V-81.3Q170.7 -79.9 170.3 -78.5Q169.8 -77.1 169 -75.9L125.5 -14.3H169.5V0H102.2V-7.1Q102.2 -8.4 102.6 -9.6Q103 -10.9 103.8 -11.9L147.3 -73.7H105.3V-88ZM263.1 -14.8H297.1V0H244.9V-88H263.1ZM393.3 -44Q393.3 -34.4 390 -26.1Q386.8 -17.9 380.9 -11.9Q374.9 -5.9 366.6 -2.5Q358.3 1 348.2 1Q338.1 1 329.8 -2.5Q321.5 -5.9 315.5 -11.9Q309.6 -17.9 306.3 -26.1Q303.1 -34.4 303.1 -44Q303.1 -53.7 306.3 -61.9Q309.6 -70.1 315.5 -76.1Q321.5 -82.1 329.8 -85.5Q338.1 -89 348.2 -89Q358.3 -89 366.6 -85.5Q374.9 -82.1 380.9 -76.1Q386.8 -70 390 -61.8Q393.3 -53.6 393.3 -44ZM374.6 -44Q374.6 -50.9 372.8 -56.4Q371 -61.9 367.6 -65.8Q364.1 -69.6 359.3 -71.7Q354.4 -73.7 348.2 -73.7Q342 -73.7 337.1 -71.7Q332.2 -69.6 328.8 -65.8Q325.3 -61.9 323.5 -56.4Q321.7 -50.9 321.7 -44Q321.7 -37.1 323.5 -31.6Q325.3 -26.1 328.8 -22.3Q332.2 -18.4 337.1 -16.4Q342 -14.4 348.2 -14.4Q354.4 -14.4 359.3 -16.4Q364.1 -18.4 367.6 -22.3Q371 -26.1 372.8 -31.6Q374.6 -37.1 374.6 -44ZM396.3 -88H411Q413.3 -88 414.8 -86.9Q416.3 -85.8 417 -84L436.1 -33.3Q437.2 -30.4 438.2 -27.1Q439.3 -23.7 440.1 -20Q440.9 -23.7 441.9 -27.1Q442.9 -30.4 444 -33.3L462.9 -84Q463.5 -85.5 465 -86.8Q466.6 -88 468.9 -88H483.6L448.2 0H431.7ZM547.8 -88V-73.7H510.1V-51.1H539.4V-37.4H510.1V-14.3H547.8V0H491.8V-88ZM579.6 -14.8H613.6V0H561.4V-88H579.6ZM701.7 0H687.6Q685.2 0 683.7 -1.1Q682.2 -2.2 681.5 -4L675.6 -20.8H640.5L634.6 -4Q634 -2.5 632.5 -1.2Q630.9 0 628.6 0H614.4L648.8 -88H667.4ZM644.9 -33.4H671.1L661.6 -60.3Q660.8 -62.5 659.8 -65.3Q658.9 -68.2 658 -71.4Q657.1 -68.1 656.2 -65.2Q655.3 -62.3 654.5 -60.2ZM769.8 -21.7Q771.3 -21.7 772.3 -20.6L779.5 -12.9Q774.2 -6.1 766.3 -2.5Q758.4 1 747.4 1Q737.6 1 729.7 -2.4Q721.8 -5.8 716.3 -11.8Q710.7 -17.8 707.8 -26Q704.8 -34.3 704.8 -44Q704.8 -50.6 706.2 -56.5Q707.7 -62.4 710.4 -67.4Q713.1 -72.4 717 -76.4Q720.8 -80.4 725.7 -83.2Q730.5 -86 736.3 -87.5Q742 -89 748.5 -89Q753.3 -89 757.7 -88.1Q762 -87.3 765.8 -85.8Q769.5 -84.2 772.7 -82.1Q775.9 -79.9 778.4 -77.4L772.3 -69Q771.8 -68.2 770.9 -67.6Q770.1 -67 768.6 -67Q767.2 -67 765.7 -68Q764.2 -69.1 762 -70.4Q759.9 -71.6 756.6 -72.7Q753.4 -73.7 748.4 -73.7Q742.9 -73.7 738.3 -71.7Q733.7 -69.7 730.4 -65.9Q727.1 -62.1 725.2 -56.6Q723.4 -51.1 723.4 -44Q723.4 -36.9 725.4 -31.4Q727.4 -25.8 730.8 -22Q734.2 -18.2 738.8 -16.2Q743.4 -14.3 748.6 -14.3Q751.7 -14.3 754.2 -14.6Q756.7 -14.9 758.9 -15.6Q761 -16.3 762.9 -17.5Q764.8 -18.6 766.8 -20.4Q767.5 -20.9 768.2 -21.3Q768.9 -21.7 769.8 -21.7ZM845.8 -88V-73.7H808.1V-51.1H837.4V-37.4H808.1V-14.3H845.8V0H789.8V-88Z"};
+
+function drawName(k) {
+    const {w, h, pad, path} = NAME, p = makePatch(-pad, -h - pad, w + 2 * pad, h + 2 * pad, k);
+    const d = p.edge(path), R = OUTLINE * k;
+    return [p, i => d[i] >= 2 * R ? -1 : d[i] < R && d[i] >= 0 ? 0 : 1];
+}
+
+// ---- the whole picture -----------------------------------------------------
+
+const detail = (w, h) => Math.max(2, Math.round(Math.min(w, h) / CELLS)) * 4;
+
+// The name sits at the bottom. The cat is as big as fits above it, in the middle of the
+// screen if there's room: on a phone the spare height becomes background above and below.
+function drawPicture(w, h) {
+    const out = splinters(w, h, detail(w, h));
+    const stamp = ([p, at], left, top) => {
+        left = Math.round(left); top = Math.round(top);
+        for (let y = Math.max(0, -top); y < p.h && top + y < h; y++) for (let x = Math.max(0, -left); x < p.w && left + x < w; x++) {
+            const v = at(y * p.w + x, x + 0.5, y + 0.5);
+            if (v >= 0) out[(top + y) * w + left + x] = 255 * v;
+        }
+    };
+    const nameK = Math.min(w * 0.8, h * 0.68) / NAME.w, pad = NAME.pad * nameK;
+    const baseline = h * 0.96 - pad, nameTop = baseline - NAME.h * nameK - pad;
+    stamp(drawName(nameK), (w - NAME.w * nameK) / 2 - pad, nameTop);
+
+    const catK = Math.min(w * 0.96 / CAT.w, nameTop * 0.97 / CAT.h), catH = CAT.h * catK;
+    stamp(drawCat(catK), (w - CAT.w * catK) / 2, Math.min((h - catH) / 2, nameTop * 0.985 - catH));
+    return out;
+}
+
+// ---- showing it ------------------------------------------------------------
+
+const VERT = `#version 300 es
+void main() {
+    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+const FRAG = `#version 300 es
+precision highp float;
+uniform highp sampler2D uPicture;
+uniform float uSign;  // 1: the picture, -1: its inverse; closer to 0 is less contrast
+out vec4 color;
+void main() {
+    ivec2 size = textureSize(uPicture, 0), p = ivec2(gl_FragCoord.xy);
+    float m = texelFetch(uPicture, ivec2(p.x, size.y - 1 - p.y), 0).r;
+    color = vec4(vec3(pow(0.5 + (m - 0.5) * uSign, 1.0 / 2.2)), 1.0);
+}`;
+
+const $ = id => document.getElementById(id);
+const stage = $("stage"), root = document.documentElement;
+const gl = stage.getContext("webgl2", {alpha: false, antialias: false, depth: false, stencil: false});
+let running = false, ready = false, uSign, drawing;
+
+function setUpGL() {
+    const prog = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        gl.attachShader(prog, s);
+    }
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    uSign = gl.getUniformLocation(prog, "uSign");
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+}
+
+// w x h are physical pixels, so nothing is ever scaled. Waits a moment first: going
+// fullscreen or turning a phone changes the size a few times in a row.
+function resize(w, h) {
+    clearTimeout(drawing);
+    if (!running || !w || !h) return;
+    drawing = setTimeout(() => {
+        if (!running || (ready && stage.width === w && stage.height === h)) return;
+        const picture = drawPicture(w, h);
+        stage.width = w;
+        stage.height = h;
+        gl.viewport(0, 0, w, h);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, picture);
+        ready = true;
+    }, 80);
+}
+
+function run() {
+    if (running) return;
+    running = true;
+    ready = false;
+    root.classList.add("running");
+    let sign = 1, began;
+    requestAnimationFrame(function tick(t) {
+        if (!running) return;
+        if (ready) {
+            began ??= t;
+            // One step per screen refresh. The contrast eases in over a second.
+            sign = -sign;
+            gl.uniform1f(uSign, sign * Math.min(1, (t - began) / 1000));
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+            stage.classList.add("ready");
+        }
+        requestAnimationFrame(tick);
+    });
+}
+
+function stop() {
+    if (!running) return;
+    running = false;
+    root.classList.remove("running");
+    stage.classList.remove("ready");
+    if (document.fullscreenElement) document.exitFullscreen();
+}
+
+function measureFPS() {
+    const times = [];
+    requestAnimationFrame(function tick(t) {
+        if (running) times.length = 0;  // only count the quiet page
+        else times.push(t);
+        if (times.length < 120) return requestAnimationFrame(tick);
+        const steps = times.slice(30).map((t, i) => t - times[i + 29]).sort((a, b) => a - b);
+        const fps = Math.round(1000 / steps[steps.length >> 1]);
+        $("fps").textContent = `Your browser is drawing at ${fps} FPS.` + (fps < GOOD_FPS ? " It works best at 120 or more." : "");
+    });
+}
+
+function drawSample() {
+    const c = $("sample"), w = c.width = Math.round(c.clientWidth * devicePixelRatio), h = c.height = Math.round(c.clientHeight * devicePixelRatio);
+    const image = new ImageData(w, h), px = new Uint32Array(image.data.buffer);
+    splinters(w, h, Math.round(w / 4.5)).forEach((v, i) => px[i] = v ? 0xffffffff : 0xff000000);
+    c.getContext("2d").putImageData(image, 0, 0);
+}
+
+drawSample();
+if (!gl) {
+    $("fps").textContent = "Your browser can't show this. It needs WebGL 2.";
+    $("start").disabled = true;
+} else {
+    setUpGL();
+    const seen = new ResizeObserver(([e]) => {
+        const px = e.devicePixelContentBoxSize?.[0];
+        if (px) resize(px.inlineSize, px.blockSize);
+        else resize(Math.round(e.contentRect.width * devicePixelRatio), Math.round(e.contentRect.height * devicePixelRatio));
+    });
+    try { seen.observe(stage, {box: "device-pixel-content-box"}); } catch { seen.observe(stage); }
+
+    $("start").onclick = async () => {
+        // iPhones can't make a page fullscreen; it fills the window there instead.
+        try { await root.requestFullscreen({navigationUI: "hide"}); } catch {}
+        run();
+    };
+    stage.onclick = stop;
+    addEventListener("keydown", e => { if (e.key === "Escape") stop(); });
+    document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) stop(); });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
+    measureFPS();
+}
+</script>
+</body>
+</html>

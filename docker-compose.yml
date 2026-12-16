@@ -1,0 +1,17 @@
+# Production: runs the prebuilt image from Docker Hub. The server needs only this file;
+# there are no environment variables and no volumes.
+#
+# Build & push from a dev machine:
+#   docker buildx build --platform linux/amd64 -t lizlovelace/optical-illusion:latest --push .
+# Start or update on the server:
+#   docker compose pull && docker compose up -d
+#
+# The port is published on 127.0.0.1 only, so Docker doesn't punch a hole through the
+# host firewall; the reverse proxy in front serves the subdomain from it.
+
+services:
+  optical-illusion:
+    image: lizlovelace/optical-illusion:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8080"

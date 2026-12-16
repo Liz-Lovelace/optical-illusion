@@ -1,5 +1,3 @@
-*.mp4
-*.raw
-*.log
-/optical-illusion
-/optical-illusion-preview
+# Local only: the source video and the exports made from the earlier version
+/videos
+.env
