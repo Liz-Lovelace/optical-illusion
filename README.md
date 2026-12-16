@@ -1,6 +1,6 @@
 # Optical illusion
 
-A cat that is only there when you move. **Warning: intense flashing images.**
+A picture that is only there when you move. **Warning: intense flashing images.**
 
 The page swaps two frames on every screen refresh, and each is the exact inverse of
 the other. A still eye adds them up to flat grey. When your eye or the screen moves,
