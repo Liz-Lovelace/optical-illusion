@@ -58,14 +58,14 @@
   button:disabled { opacity: .35; cursor: default; }
   a { color: inherit; text-underline-offset: .2em; }
 
-  #stage { display: none; position: fixed; inset: 0; width: 100%; height: 100%; cursor: none; visibility: hidden;
+  #stage { display: none; position: fixed; inset: 0; width: 100%; height: 100%; cursor: none;
+           image-rendering: pixelated;  /* if a browser does scale it, never blend pixels into grey */
            -webkit-tap-highlight-color: transparent; }
-  #loading { display: none; position: fixed; inset: 0; place-items: center; font-size: 1.4rem; font-weight: 700; }
+  #loading { display: none; position: fixed; inset: 0; z-index: 1; background: #fff; place-items: center; font-size: 1.4rem; font-weight: 700; }
   .running { overflow: hidden; }
-  .running #loading { display: grid; }
+  .running:not(.shown) #loading { display: grid; }
   .running main { display: none; }
   .running #stage { display: block; }
-  .running #stage.ready { visibility: visible; }
 </style>
 </head>
 <body>
@@ -320,30 +320,29 @@ function drawPicture(w, h) {
 
 // ---- showing it ------------------------------------------------------------
 
-const VERT = `#version 300 es
-void main() {
-    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}`;
-const FRAG = `#version 300 es
-precision highp float;
-uniform highp sampler2D uPicture;
-uniform float uSign;  // 1: the picture, -1: its inverse
-out vec4 color;
-void main() {
-    ivec2 size = textureSize(uPicture, 0), p = ivec2(gl_FragCoord.xy);
-    float m = texelFetch(uPicture, ivec2(p.x, size.y - 1 - p.y), 0).r;
-    color = vec4(vec3(0.5 + (m - 0.5) * uSign), 1.0);
-}`;
-
 const $ = id => document.getElementById(id);
 const stage = $("stage"), root = document.documentElement;
-const gl = stage.getContext("webgl2", {alpha: false, antialias: false, depth: false, stencil: false});
-let running = false, ready = false, uSign, drawing;
+let running = false, size = "", drawing;
 
-function setUpGL() {
+// Shows a picture and its inverse on alternate screen refreshes. Also runs inside a
+// worker, from its source text, so it can't use anything outside itself.
+function makePlayer(canvas, onShown) {
+    const gl = canvas.getContext("webgl2", {alpha: false, antialias: false, depth: false, stencil: false});
     const prog = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
+    for (const [type, src] of [[gl.VERTEX_SHADER, `#version 300 es
+        void main() {
+            vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+            gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+        }`], [gl.FRAGMENT_SHADER, `#version 300 es
+        precision highp float;
+        uniform highp sampler2D uPicture;
+        uniform float uSign;  // 1: the picture, -1: its inverse
+        out vec4 color;
+        void main() {
+            ivec2 size = textureSize(uPicture, 0), p = ivec2(gl_FragCoord.xy);
+            float m = texelFetch(uPicture, ivec2(p.x, size.y - 1 - p.y), 0).r;
+            color = vec4(vec3(0.5 + (m - 0.5) * uSign), 1.0);
+        }`]]) {
         const s = gl.createShader(type);
         gl.shaderSource(s, src);
         gl.compileShader(s);
@@ -352,12 +351,93 @@ function setUpGL() {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     gl.useProgram(prog);
-    uSign = gl.getUniformLocation(prog, "uSign");
+    const uSign = gl.getUniformLocation(prog, "uSign");
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+
+    let sign = 1, frames = 0, next = 0;
+    function tick() {
+        next = requestAnimationFrame(tick);
+        sign = -sign;
+        gl.uniform1f(uSign, sign);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (++frames === 2) onShown();
+    }
+    return {
+        show(picture, w, h) {
+            canvas.width = w;
+            canvas.height = h;
+            gl.viewport(0, 0, w, h);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, picture);
+            cancelAnimationFrame(next);
+            frames = 0;
+            next = requestAnimationFrame(tick);
+        },
+        stop() { cancelAnimationFrame(next); },
+    };
 }
+
+// Reports how often requestAnimationFrame runs. Also used in the worker.
+function measureFPS(report) {
+    const times = [];
+    requestAnimationFrame(function tick(t) {
+        if (times.push(t) < 120) return requestAnimationFrame(tick);
+        const steps = times.slice(30).map((t, i) => t - times[i + 29]).sort((a, b) => a - b);
+        report(Math.round(1000 / steps[steps.length >> 1]));
+    });
+}
+
+let fps = 0;
+function sayFPS(measured) {
+    fps = Math.max(fps, measured);
+    $("fps").textContent = `Your browser is drawing at ${fps} FPS.` + (fps < GOOD_FPS ? " It works best at 120 or more." : "");
+}
+
+// Chrome on Android holds pages to 60 FPS on 120 Hz screens, except while a finger is
+// moving (kThrottleMainFrameTo60Hz in Chromium). Workers aren't held back, so there the
+// player runs in one. The canvas is only handed over once the worker says it can draw;
+// until then, and in every other browser, the player runs on the page.
+let worker = null;
+function tryWorker() {
+    if (!/Android/.test(navigator.userAgent) || !/Chrome\//.test(navigator.userAgent)) return;
+    if (!window.Worker || !window.OffscreenCanvas || !stage.transferControlToOffscreen) return;
+    const source = `${makePlayer}
+        ${measureFPS}
+        let player;
+        onmessage = ({data}) => {
+            if (data.canvas) player = makePlayer(data.canvas, () => postMessage({shown: true}));
+            else if (data.picture) player.show(data.picture, data.w, data.h);
+            else player.stop();
+        };
+        if (self.requestAnimationFrame && new OffscreenCanvas(1, 1).getContext("webgl2")) {
+            postMessage({works: true});
+            measureFPS(fps => postMessage({fps}));
+        }`;
+    try {
+        const w = new Worker(URL.createObjectURL(new Blob([source], {type: "text/javascript"})));
+        w.onmessage = ({data}) => {
+            if (data.works) worker = w;
+            if (data.fps) sayFPS(data.fps);
+            if (data.shown) shown();
+        };
+    } catch {}
+}
+
+let player = null;
+function getPlayer() {
+    if (player) return player;
+    if (!worker) return player = makePlayer(stage, shown);
+    const canvas = stage.transferControlToOffscreen();
+    worker.postMessage({canvas}, [canvas]);
+    return player = {
+        show(picture, w, h) { worker.postMessage({picture, w, h}, [picture.buffer]); },
+        stop() { worker.postMessage({stop: true}); },
+    };
+}
+
+function shown() { if (running) root.classList.add("shown"); }
 
 // w x h are physical pixels, so nothing is ever scaled. Waits a moment first: going
 // fullscreen or turning a phone changes the size a few times in a row.
@@ -365,53 +445,25 @@ function resize(w, h) {
     clearTimeout(drawing);
     if (!running || !w || !h) return;
     drawing = setTimeout(() => {
-        if (!running || (ready && stage.width === w && stage.height === h)) return;
-        const picture = drawPicture(w, h);
-        stage.width = w;
-        stage.height = h;
-        gl.viewport(0, 0, w, h);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, picture);
-        ready = true;
+        if (!running || size === `${w}x${h}`) return;
+        size = `${w}x${h}`;
+        getPlayer().show(drawPicture(w, h), w, h);
     }, 80);
 }
 
 function run() {
     if (running) return;
     running = true;
-    ready = false;
+    size = "";
     root.classList.add("running");
-    let sign = 1, shown = false;
-    requestAnimationFrame(function tick() {
-        if (!running) return;
-        if (ready) {
-            sign = -sign;  // one step per screen refresh
-            gl.uniform1f(uSign, sign);
-            gl.drawArrays(gl.TRIANGLES, 0, 3);
-            if (!shown) { shown = true; stage.classList.add("ready"); }
-        }
-        requestAnimationFrame(tick);
-    });
 }
 
 function stop() {
     if (!running) return;
     running = false;
-    root.classList.remove("running");
-    stage.classList.remove("ready");
+    player?.stop();
+    root.classList.remove("running", "shown");
     if (document.fullscreenElement) document.exitFullscreen();
-}
-
-function measureFPS() {
-    $("fps").textContent = "Measuring your FPS…";
-    const times = [];
-    requestAnimationFrame(function tick(t) {
-        if (running) times.length = 0;  // only count the quiet page
-        else times.push(t);
-        if (times.length < 120) return requestAnimationFrame(tick);
-        const steps = times.slice(30).map((t, i) => t - times[i + 29]).sort((a, b) => a - b);
-        const fps = Math.round(1000 / steps[steps.length >> 1]);
-        $("fps").textContent = `Your browser is drawing at ${fps} FPS.` + (fps < GOOD_FPS ? " It works best at 120 or more." : "");
-    });
 }
 
 function drawSample() {
@@ -422,11 +474,10 @@ function drawSample() {
 }
 
 drawSample();
-if (!gl) {
+if (!document.createElement("canvas").getContext("webgl2")) {
     $("fps").textContent = "Your browser can't show this. It needs WebGL 2.";
     $("start").disabled = true;
 } else {
-    setUpGL();
     const seen = new ResizeObserver(([e]) => {
         const px = e.devicePixelContentBoxSize?.[0];
         if (px) resize(px.inlineSize, px.blockSize);
@@ -443,7 +494,10 @@ if (!gl) {
     addEventListener("keydown", e => { if (e.key === "Escape") stop(); });
     document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) stop(); });
     document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
-    measureFPS();
+
+    $("fps").textContent = "Measuring your FPS…";
+    measureFPS(sayFPS);
+    tryWorker();
 }
 </script>
 </body>
